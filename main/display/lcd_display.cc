@@ -47,17 +47,17 @@ void LcdDisplay::InitializeLcdThemes() {
     light_theme->set_large_icon_font(large_icon_font);
     light_theme->set_emoji_font(emoji_font);
 
-    // dark theme
+    // dark theme (Cyberpunk / Star Wars Droid HUD)
     auto dark_theme = new LvglTheme("dark");
     dark_theme->set_background_color(lv_color_hex(0x000000));
-    dark_theme->set_text_color(lv_color_hex(0xFFFFFF));
-    dark_theme->set_chat_background_color(lv_color_hex(0x1F1F1F));
-    dark_theme->set_user_bubble_color(lv_color_hex(0x00FF00));
-    dark_theme->set_assistant_bubble_color(lv_color_hex(0x222222));
+    dark_theme->set_text_color(lv_color_hex(0x00F0FF));
+    dark_theme->set_chat_background_color(lv_color_hex(0x060D14));
+    dark_theme->set_user_bubble_color(lv_color_hex(0x004455));
+    dark_theme->set_assistant_bubble_color(lv_color_hex(0x0B1A28));
     dark_theme->set_system_bubble_color(lv_color_hex(0x000000));
-    dark_theme->set_system_text_color(lv_color_hex(0xFFFFFF));
-    dark_theme->set_border_color(lv_color_hex(0xFFFFFF));
-    dark_theme->set_low_battery_color(lv_color_hex(0xFF0000));
+    dark_theme->set_system_text_color(lv_color_hex(0xFFB000));
+    dark_theme->set_border_color(lv_color_hex(0x00F0FF));
+    dark_theme->set_low_battery_color(lv_color_hex(0xFF2040));
     dark_theme->set_text_font(text_font);
     dark_theme->set_icon_font(icon_font);
     dark_theme->set_large_icon_font(large_icon_font);
@@ -79,7 +79,7 @@ LcdDisplay::LcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_
 
     // Load theme from settings
     Settings settings("display", false);
-    std::string theme_name = settings.GetString("theme", "light");
+    std::string theme_name = settings.GetString("theme", "dark");
     current_theme_ = LvglThemeManager::GetInstance().GetTheme(theme_name);
 
     // Create a timer to hide the preview image
@@ -793,8 +793,8 @@ void LcdDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {
     lv_obj_t* preview_image = lv_image_create(img_bubble);
 
     // Calculate appropriate size for the image
-    lv_coord_t max_width = LV_HOR_RES * 70 / 100;   // 70% of screen width
-    lv_coord_t max_height = LV_VER_RES * 50 / 100;  // 50% of screen height
+    lv_coord_t max_width = LV_HOR_RES * 94 / 100;
+    lv_coord_t max_height = LV_VER_RES * 94 / 100;
 
     // Calculate zoom factor to fit within maximum dimensions
     auto img_dsc = image->image_dsc();
@@ -1107,6 +1107,10 @@ void LcdDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {
 
     if (image == nullptr) {
         esp_timer_stop(preview_timer_);
+        if (preview_gif_controller_) {
+            preview_gif_controller_->Stop();
+            preview_gif_controller_.reset();
+        }
         lv_obj_remove_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
         preview_image_cached_.reset();
@@ -1116,12 +1120,31 @@ void LcdDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {
         return;
     }
 
+    if (preview_gif_controller_) {
+        preview_gif_controller_->Stop();
+        preview_gif_controller_.reset();
+    }
     preview_image_cached_ = std::move(image);
     auto img_dsc = preview_image_cached_->image_dsc();
-    lv_image_set_src(preview_image_, img_dsc);
+    if (preview_image_cached_->IsGif()) {
+        preview_gif_controller_ = std::make_unique<LvglGif>(img_dsc);
+        if (preview_gif_controller_->IsLoaded()) {
+            preview_gif_controller_->SetFrameCallback([this]() {
+                if (preview_image_ && preview_gif_controller_) {
+                    lv_image_set_src(preview_image_, preview_gif_controller_->image_dsc());
+                }
+            });
+            lv_image_set_src(preview_image_, preview_gif_controller_->image_dsc());
+            preview_gif_controller_->Start();
+        } else {
+            preview_gif_controller_.reset();
+            lv_image_set_src(preview_image_, img_dsc);
+        }
+    } else {
+        lv_image_set_src(preview_image_, img_dsc);
+    }
     if (img_dsc->header.w > 0 && img_dsc->header.h > 0) {
-        // zoom factor 0.5
-        lv_image_set_scale(preview_image_, 128 * width_ / img_dsc->header.w);
+        lv_image_set_scale(preview_image_, 256 * width_ / img_dsc->header.w);
     }
 
     // Hide emoji_box_

@@ -1,0 +1,70 @@
+name: Build Cyberpunk ESP32-S3 (240x240)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-cyberpunk:
+    name: Build Cyberpunk 240x240 Firmware
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure target and download managed components
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          idf.py set-target esp32s3 || true
+
+      - name: Install Cyberpunk 240x240 GIF pack into xiaozhi-fonts
+        shell: bash
+        run: |
+          mkdir -p managed_components/78__xiaozhi-fonts/gif/cyberpunk-droid-gif
+          cp -f main/assets/cyberpunk-droid-gif/*.gif managed_components/78__xiaozhi-fonts/gif/cyberpunk-droid-gif/
+          ls -la managed_components/78__xiaozhi-fonts/gif/cyberpunk-droid-gif/ | wc -l
+
+      - name: Reconfigure and build firmware
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          idf.py set-target esp32s3
+          idf.py build
+
+      - name: Merge binary for esptool-js (0x0)
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          cd build
+          if command -v esptool >/dev/null 2>&1; then
+            esptool --chip esp32s3 merge-bin -o ../xiaozhi-cyberpunk-240x240-v2.bin \
+              --flash-mode dio --flash-size 16MB --flash-freq 80m \
+              0x0 bootloader/bootloader.bin \
+              0x8000 partition_table/partition-table.bin \
+              0xd000 ota_data_initial.bin \
+              0x20000 xiaozhi.bin \
+              0x800000 generated_assets.bin
+          else
+            esptool.py --chip esp32s3 merge_bin -o ../xiaozhi-cyberpunk-240x240-v2.bin \
+              --flash_mode dio --flash_size 16MB --flash_freq 80m \
+              0x0 bootloader/bootloader.bin \
+              0x8000 partition_table/partition-table.bin \
+              0xd000 ota_data_initial.bin \
+              0x20000 xiaozhi.bin \
+              0x800000 generated_assets.bin
+          fi
+          ls -lh ../xiaozhi-cyberpunk-240x240-v2.bin
+
+      - name: Upload merged firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaozhi-cyberpunk-240x240-v2
+          path: xiaozhi-cyberpunk-240x240-v2.bin
