@@ -67,4 +67,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: xiaozhi-cyberpunk-240x240-v2
-          path: xiaozhi-cyberpunk-240x240-v2.bin
+          path: |
+            xiaozhi-cyberpunk-240x240-v2.bin
+            build/xiaozhi.bin
