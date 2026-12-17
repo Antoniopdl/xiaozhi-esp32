@@ -21,6 +21,8 @@
 
 #define TAG "LcdDisplay"
 
+LV_FONT_DECLARE(font_open_sans_22_4);
+
 LV_FONT_DECLARE(BUILTIN_TEXT_FONT);
 LV_FONT_DECLARE(BUILTIN_ICON_FONT);
 LV_FONT_DECLARE(font_material_symbols_30_4);
@@ -339,6 +341,16 @@ LcdDisplay::~LcdDisplay() {
     if (preview_timer_ != nullptr) {
         esp_timer_stop(preview_timer_);
         esp_timer_delete(preview_timer_);
+    }
+    if (hud_timer_ != nullptr) {
+        esp_timer_stop(hud_timer_);
+        esp_timer_delete(hud_timer_);
+        hud_timer_ = nullptr;
+    }
+    if (subtitle_timer_ != nullptr) {
+        esp_timer_stop(subtitle_timer_);
+        esp_timer_delete(subtitle_timer_);
+        subtitle_timer_ = nullptr;
     }
 
     if (preview_image_ != nullptr) {
@@ -952,12 +964,14 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_bg_color(container_, lvgl_theme->background_color(), 0);
     lv_obj_set_style_border_color(container_, lvgl_theme->border_color(), 0);
 
-    /* Bottom layer: emoji_box_ - centered display */
+    /* Bottom layer: emoji_box_ - full 240x240 centered display */
     emoji_box_ = lv_obj_create(screen);
-    lv_obj_set_size(emoji_box_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_size(emoji_box_, LV_HOR_RES, LV_VER_RES);
     lv_obj_set_style_bg_opa(emoji_box_, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_all(emoji_box_, 0, 0);
     lv_obj_set_style_border_width(emoji_box_, 0, 0);
+    lv_obj_clear_flag(emoji_box_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(emoji_box_, LV_SCROLLBAR_MODE_OFF);
     lv_obj_align(emoji_box_, LV_ALIGN_CENTER, 0, 0);
 
     emoji_label_ = lv_label_create(emoji_box_);
@@ -1053,59 +1067,60 @@ void LcdDisplay::SetupUI() {
     lv_obj_align(status_label_, LV_ALIGN_CENTER, 0, 0);
 
 #if CONFIG_USE_MULTILINE_CHAT_MESSAGE
-    /* Bottom bar - auto height, grows upward with wrapped text */
+    /* Bottom bar - transparent overlay for Reels/TikTok style subtitles */
     bottom_bar_ = lv_obj_create(screen);
     lv_obj_set_width(bottom_bar_, LV_HOR_RES);
     lv_obj_set_height(bottom_bar_, LV_SIZE_CONTENT);
     lv_obj_set_style_radius(bottom_bar_, 0, 0);
-    lv_obj_set_style_bg_color(bottom_bar_, lvgl_theme->background_color(), 0);
-    lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_50, 0);
-    lv_obj_set_style_text_color(bottom_bar_, lvgl_theme->text_color(), 0);
-    lv_obj_set_style_pad_all(bottom_bar_, lvgl_theme->spacing(4), 0);
+    lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_color(bottom_bar_, lv_color_white(), 0);
+    lv_obj_set_style_pad_all(bottom_bar_, 0, 0);
+    lv_obj_set_style_pad_bottom(bottom_bar_, 10, 0);
+    lv_obj_set_style_pad_left(bottom_bar_, 8, 0);
+    lv_obj_set_style_pad_right(bottom_bar_, 8, 0);
     lv_obj_set_style_border_width(bottom_bar_, 0, 0);
+    lv_obj_set_style_shadow_width(bottom_bar_, 0, 0);
+    lv_obj_clear_flag(bottom_bar_, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scrollbar_mode(bottom_bar_, LV_SCROLLBAR_MODE_OFF);
     lv_obj_align(bottom_bar_, LV_ALIGN_BOTTOM_MID, 0, 0);
 
-    /* chat_message_label_ placed in bottom_bar_, multiline wrapped display */
+    /* chat_message_label_ placed in bottom_bar_, Open Sans 22px, max 3 words per chunk */
     chat_message_label_ = lv_label_create(bottom_bar_);
     lv_label_set_text(chat_message_label_, "");
-    lv_obj_set_width(chat_message_label_, LV_HOR_RES - lvgl_theme->spacing(8));
+    lv_obj_set_width(chat_message_label_, LV_HOR_RES - 16);
     lv_label_set_long_mode(chat_message_label_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(chat_message_label_, &font_open_sans_22_4, 0);
     lv_obj_set_style_text_align(chat_message_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(chat_message_label_, lvgl_theme->text_color(), 0);
+    lv_obj_set_style_text_color(chat_message_label_, lv_color_white(), 0);
     lv_obj_align(chat_message_label_, LV_ALIGN_CENTER, 0, 0);
     lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);  // Hide until there is content
 #else
-    /* Top layer: Bottom bar - fixed height at bottom */
+    /* Top layer: Bottom bar - transparent overlay for Reels/TikTok style subtitles */
     bottom_bar_ = lv_obj_create(screen);
-    lv_obj_set_size(bottom_bar_, LV_HOR_RES, text_font->line_height + lvgl_theme->spacing(8));
+    lv_obj_set_width(bottom_bar_, LV_HOR_RES);
+    lv_obj_set_height(bottom_bar_, LV_SIZE_CONTENT);
     lv_obj_set_style_radius(bottom_bar_, 0, 0);
-    lv_obj_set_style_bg_color(bottom_bar_, lvgl_theme->background_color(), 0);
-    lv_obj_set_style_text_color(bottom_bar_, lvgl_theme->text_color(), 0);
+    lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_color(bottom_bar_, lv_color_white(), 0);
     lv_obj_set_style_pad_all(bottom_bar_, 0, 0);
-    lv_obj_set_style_pad_left(bottom_bar_, lvgl_theme->spacing(4), 0);
-    lv_obj_set_style_pad_right(bottom_bar_, lvgl_theme->spacing(4), 0);
+    lv_obj_set_style_pad_bottom(bottom_bar_, 10, 0);
+    lv_obj_set_style_pad_left(bottom_bar_, 8, 0);
+    lv_obj_set_style_pad_right(bottom_bar_, 8, 0);
     lv_obj_set_style_border_width(bottom_bar_, 0, 0);
+    lv_obj_set_style_shadow_width(bottom_bar_, 0, 0);
+    lv_obj_clear_flag(bottom_bar_, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scrollbar_mode(bottom_bar_, LV_SCROLLBAR_MODE_OFF);
     lv_obj_align(bottom_bar_, LV_ALIGN_BOTTOM_MID, 0, 0);
 
-    /* chat_message_label_ placed in bottom_bar_, single-line horizontal scroll */
+    /* chat_message_label_ placed in bottom_bar_, Open Sans 22px, max 3 words per chunk */
     chat_message_label_ = lv_label_create(bottom_bar_);
     lv_label_set_text(chat_message_label_, "");
-    lv_obj_set_width(chat_message_label_, LV_HOR_RES - lvgl_theme->spacing(8));
-    lv_label_set_long_mode(chat_message_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_width(chat_message_label_, LV_HOR_RES - 16);
+    lv_label_set_long_mode(chat_message_label_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(chat_message_label_, &font_open_sans_22_4, 0);
     lv_obj_set_style_text_align(chat_message_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(chat_message_label_, lvgl_theme->text_color(), 0);
+    lv_obj_set_style_text_color(chat_message_label_, lv_color_white(), 0);
     lv_obj_align(chat_message_label_, LV_ALIGN_CENTER, 0, 0);
-
-    // Start scrolling after a delay (short text won't scroll)
-    static lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_delay(&a, 1000);
-    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-    lv_obj_set_style_anim(chat_message_label_, &a, LV_PART_MAIN);
-    lv_obj_set_style_anim_duration(chat_message_label_, lv_anim_speed_clamped(60, 300, 60000),
-                                   LV_PART_MAIN);
     lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);  // Hide until there is content
 #endif
 
@@ -1182,6 +1197,23 @@ void LcdDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {
     ESP_ERROR_CHECK(esp_timer_start_once(preview_timer_, PREVIEW_IMAGE_DURATION_MS * 1000));
 }
 
+void LcdDisplay::AdvanceSubtitleChunk() {
+    DisplayLockGuard lock(this);
+    if (chat_message_label_ == nullptr || subtitle_chunks_.empty()) {
+        if (subtitle_timer_ != nullptr) esp_timer_stop(subtitle_timer_);
+        return;
+    }
+    subtitle_chunk_idx_++;
+    if (subtitle_chunk_idx_ >= subtitle_chunks_.size()) {
+        if (subtitle_timer_ != nullptr) esp_timer_stop(subtitle_timer_);
+        return;
+    }
+    lv_label_set_text(chat_message_label_, subtitle_chunks_[subtitle_chunk_idx_].c_str());
+    if (bottom_bar_ != nullptr) {
+        lv_obj_align(bottom_bar_, LV_ALIGN_BOTTOM_MID, 0, 0);
+    }
+}
+
 void LcdDisplay::SetChatMessage(const char* role, const char* content) {
     if (!setup_ui_called_) {
         ESP_LOGW(TAG, "SetChatMessage('%s', '%s') called before SetupUI() - message will be lost!",
@@ -1198,31 +1230,75 @@ void LcdDisplay::SetChatMessage(const char* role, const char* content) {
         return;
     }
     lv_anim_delete(chat_message_label_, nullptr);
-    lv_label_set_text(chat_message_label_, content);
-    // Show bottom_bar_ only when there is content (and subtitle is not globally hidden)
+    if (subtitle_timer_ != nullptr) {
+        esp_timer_stop(subtitle_timer_);
+    }
+    subtitle_chunks_.clear();
+    subtitle_chunk_idx_ = 0;
+
+    if (content == nullptr || content[0] == '\0') {
+        lv_label_set_text(chat_message_label_, "");
+        if (bottom_bar_ != nullptr) {
+            lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+        }
+        return;
+    }
+
+    // Split content into chunks of at most 3 words (Reels / TikTok style)
+    std::vector<std::string> words;
+    const char* p = content;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+        if (!*p) break;
+        const char* start = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') ++p;
+        words.emplace_back(start, p - start);
+    }
+    for (size_t i = 0; i < words.size(); i += 3) {
+        std::string chunk = words[i];
+        if (i + 1 < words.size()) chunk += " " + words[i + 1];
+        if (i + 2 < words.size()) chunk += " " + words[i + 2];
+        subtitle_chunks_.push_back(std::move(chunk));
+    }
+
+    lv_label_set_text(chat_message_label_,
+                      subtitle_chunks_.empty() ? "" : subtitle_chunks_[0].c_str());
     if (bottom_bar_ != nullptr) {
-        if (content == nullptr || content[0] == '\0') {
+        if (subtitle_chunks_.empty()) {
             lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
         } else if (!hide_subtitle_) {
             lv_obj_remove_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
         }
-    }
-#if CONFIG_USE_MULTILINE_CHAT_MESSAGE
-    // Re-align bottom_bar_ after text change so it stays anchored to the bottom
-    // as its height adapts to the wrapped content.
-    if (bottom_bar_ != nullptr) {
         lv_obj_align(bottom_bar_, LV_ALIGN_BOTTOM_MID, 0, 0);
     }
-#endif
+
+    if (subtitle_chunks_.size() > 1) {
+        if (subtitle_timer_ == nullptr) {
+            esp_timer_create_args_t targs = {
+                .callback = [](void* arg) {
+                    static_cast<LcdDisplay*>(arg)->AdvanceSubtitleChunk();
+                },
+                .arg = this,
+                .dispatch_method = ESP_TIMER_TASK,
+                .name = "sub_timer",
+                .skip_unhandled_events = true,
+            };
+            esp_timer_create(&targs, &subtitle_timer_);
+        }
+        if (subtitle_timer_ != nullptr) {
+            esp_timer_start_periodic(subtitle_timer_, 850000);
+        }
+    }
 }
 
 void LcdDisplay::RemoveChatMessage(const char* role, const char* content) {
     DisplayLockGuard lock(this);
-    if (chat_message_label_ == nullptr || content == nullptr ||
-        strcmp(lv_label_get_text(chat_message_label_), content) != 0) {
+    if (chat_message_label_ == nullptr || content == nullptr) {
         return;
     }
-    // The classic layout has one text slot and does not distinguish message roles.
+    if (subtitle_timer_ != nullptr) esp_timer_stop(subtitle_timer_);
+    subtitle_chunks_.clear();
+    subtitle_chunk_idx_ = 0;
     lv_anim_delete(chat_message_label_, nullptr);
     lv_label_set_text(chat_message_label_, "");
     if (bottom_bar_ != nullptr) {
@@ -1232,6 +1308,9 @@ void LcdDisplay::RemoveChatMessage(const char* role, const char* content) {
 
 void LcdDisplay::ClearChatMessages() {
     DisplayLockGuard lock(this);
+    if (subtitle_timer_ != nullptr) esp_timer_stop(subtitle_timer_);
+    subtitle_chunks_.clear();
+    subtitle_chunk_idx_ = 0;
     // In non-wechat mode, just clear the chat message label and hide the bar
     if (chat_message_label_ != nullptr) {
         lv_label_set_text(chat_message_label_, "");
@@ -1252,11 +1331,11 @@ void LcdDisplay::InitLedCanvas(lv_obj_t* parent) {
     eye_style_ = settings.GetString("eye_style", "classic");
     led_color_hex_ = static_cast<uint32_t>(settings.GetInt("led_color", 0x38F6FF));
 
-    led_buf_.assign(240 * 160, 0x0000);
+    led_buf_.assign(240 * 240, 0x0000);
     led_canvas_ = lv_canvas_create(parent);
-    lv_canvas_set_buffer(led_canvas_, led_buf_.data(), 240, 160, LV_COLOR_FORMAT_RGB565);
-    lv_obj_set_size(led_canvas_, 240, 160);
-    lv_obj_center(led_canvas_);
+    lv_canvas_set_buffer(led_canvas_, led_buf_.data(), 240, 240, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_size(led_canvas_, 240, 240);
+    lv_obj_align(led_canvas_, LV_ALIGN_CENTER, 0, 0);
     lv_obj_add_flag(led_canvas_, LV_OBJ_FLAG_HIDDEN);
 
     led_timer_ = lv_timer_create([](lv_timer_t* t) {
@@ -1293,7 +1372,7 @@ void LcdDisplay::RenderLedFrame() {
     float blink = (phase == 46 || phase == 47) ? 0.18f : 1.0f;
     float bob = std::sin(led_tick_ * 0.25f) * 0.07f;
 
-    const int cols = 30, rows = 20;
+    const int cols = 30, rows = 30;
     for (int row = 0; row < rows; row++) {
         float ny = ((row - rows * 0.5f) / (rows * 0.5f * blink)) - bob;
         for (int col = 0; col < cols; col++) {
@@ -1341,7 +1420,7 @@ void LcdDisplay::RenderLedFrame() {
             const int py0 = row * 8;
             for (int dy = 0; dy < 8; dy++) {
                 int y = py0 + dy;
-                if (y >= 160) continue;
+                if (y >= 240) continue;
                 float fdy = dy - 3.5f;
                 for (int dx = 0; dx < 8; dx++) {
                     int x = px0 + dx;
@@ -1364,6 +1443,16 @@ void LcdDisplay::RenderLedFrame() {
         }
     }
     lv_obj_invalidate(led_canvas_);
+}
+
+void LcdDisplay::ShiftFaceForHud(bool active) {
+    const int offset_y = active ? 32 : 0;
+    if (emoji_box_ != nullptr) {
+        lv_obj_align(emoji_box_, LV_ALIGN_CENTER, 0, offset_y);
+    }
+    if (led_canvas_ != nullptr) {
+        lv_obj_align(led_canvas_, LV_ALIGN_CENTER, 0, offset_y);
+    }
 }
 
 void LcdDisplay::ShowHudSlider(const char* title, int value, uint32_t accent_hex) {
@@ -1402,6 +1491,7 @@ void LcdDisplay::ShowHudSlider(const char* title, int value, uint32_t accent_hex
                 if (self->hud_box_ != nullptr) {
                     lv_obj_add_flag(self->hud_box_, LV_OBJ_FLAG_HIDDEN);
                 }
+                self->ShiftFaceForHud(false);
             },
             .arg = this,
             .dispatch_method = ESP_TIMER_TASK,
@@ -1418,6 +1508,7 @@ void LcdDisplay::ShowHudSlider(const char* title, int value, uint32_t accent_hex
     lv_label_set_text(hud_label_, buf);
     lv_bar_set_value(hud_bar_, value, LV_ANIM_ON);
     lv_obj_remove_flag(hud_box_, LV_OBJ_FLAG_HIDDEN);
+    ShiftFaceForHud(true);
 
     if (hud_timer_ != nullptr) {
         esp_timer_stop(hud_timer_);
@@ -1680,19 +1771,18 @@ void LcdDisplay::SetTheme(Theme* theme) {
         }
     }
 #else
-    // Simple UI mode - just update the main chat message
+    // Simple UI mode - keep transparent subtitle overlay with white Open Sans text
     if (chat_message_label_ != nullptr) {
-        lv_obj_set_style_text_color(chat_message_label_, lvgl_theme->text_color(), 0);
+        lv_obj_set_style_text_color(chat_message_label_, lv_color_white(), 0);
     }
 
     if (emoji_label_ != nullptr) {
         lv_obj_set_style_text_color(emoji_label_, lvgl_theme->text_color(), 0);
     }
 
-    // Update bottom bar background color with 50% opacity
+    // Keep bottom bar transparent (no background rectangle)
     if (bottom_bar_ != nullptr) {
-        lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_50, 0);
-        lv_obj_set_style_bg_color(bottom_bar_, lvgl_theme->background_color(), 0);
+        lv_obj_set_style_bg_opa(bottom_bar_, LV_OPA_TRANSP, 0);
     }
 #endif
 

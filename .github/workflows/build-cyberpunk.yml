@@ -10,14 +10,44 @@ permissions:
   contents: read
 
 jobs:
+  generate-font:
+    name: Generate Open Sans LVGL Font
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Convert OpenSans-Bold.ttf to LVGL font
+        shell: bash
+        run: |
+          npx --yes lv_font_conv \
+            --font main/assets/fonts/OpenSans-Bold.ttf \
+            -r 0x20-0x7E,0xA0-0xFF,0x2013-0x2026 \
+            --size 22 --format lvgl --bpp 4 --no-compress \
+            -o main/display/font_open_sans_22_4.c
+          ls -lh main/display/font_open_sans_22_4.c
+
+      - name: Upload generated font
+        uses: actions/upload-artifact@v4
+        with:
+          name: font-open-sans-22
+          path: main/display/font_open_sans_22_4.c
+
   build-cyberpunk:
     name: Build Cyberpunk 240x240 Firmware
+    needs: generate-font
     runs-on: ubuntu-latest
     container:
       image: espressif/idf:release-v6.1
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Download generated Open Sans font
+        uses: actions/download-artifact@v4
+        with:
+          name: font-open-sans-22
+          path: main/display
 
       - name: Configure target and download managed components
         shell: bash

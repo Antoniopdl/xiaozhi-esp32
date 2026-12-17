@@ -41,9 +41,14 @@ protected:
     lv_obj_t* hud_label_ = nullptr;
     lv_obj_t* hud_bar_ = nullptr;
     esp_timer_handle_t hud_timer_ = nullptr;
+    void ShiftFaceForHud(bool active);
     void InitLedCanvas(lv_obj_t* parent);
     void RenderLedFrame();
     lv_obj_t* chat_message_label_ = nullptr;
+    esp_timer_handle_t subtitle_timer_ = nullptr;
+    std::vector<std::string> subtitle_chunks_;
+    size_t subtitle_chunk_idx_ = 0;
+    void AdvanceSubtitleChunk();
     esp_timer_handle_t preview_timer_ = nullptr;
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
     bool hide_subtitle_ = false;  // Control whether to hide chat messages/subtitles
