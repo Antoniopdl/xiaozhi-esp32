@@ -968,7 +968,7 @@ void LcdDisplay::SetupUI() {
     emoji_image_ = lv_img_create(emoji_box_);
     lv_obj_center(emoji_image_);
     lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
-    InitLedCanvas(emoji_box_);
+    InitLedCanvas(screen);
 
     /* Middle layer: preview_image_ - centered display */
     preview_image_ = lv_image_create(screen);
@@ -1252,10 +1252,10 @@ void LcdDisplay::InitLedCanvas(lv_obj_t* parent) {
     eye_style_ = settings.GetString("eye_style", "classic");
     led_color_hex_ = static_cast<uint32_t>(settings.GetInt("led_color", 0x38F6FF));
 
-    led_buf_.assign(120 * 80, 0x0000);
+    led_buf_.assign(240 * 160, 0x0000);
     led_canvas_ = lv_canvas_create(parent);
-    lv_canvas_set_buffer(led_canvas_, led_buf_.data(), 120, 80, LV_COLOR_FORMAT_RGB565);
-    lv_image_set_scale(led_canvas_, 512);
+    lv_canvas_set_buffer(led_canvas_, led_buf_.data(), 240, 160, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_size(led_canvas_, 240, 160);
     lv_obj_center(led_canvas_);
     lv_obj_add_flag(led_canvas_, LV_OBJ_FLAG_HIDDEN);
 
@@ -1278,8 +1278,13 @@ void LcdDisplay::RenderLedFrame() {
     const uint8_t r = (led_color_hex_ >> 16) & 0xFF;
     const uint8_t g = (led_color_hex_ >> 8) & 0xFF;
     const uint8_t b = led_color_hex_ & 0xFF;
+    const uint16_t core_col = Rgb888To565(
+        static_cast<uint8_t>(std::min(255, r + (255 - r) / 3)),
+        static_cast<uint8_t>(std::min(255, g + (255 - g) / 3)),
+        static_cast<uint8_t>(std::min(255, b + (255 - b) / 3)));
     const uint16_t on_col = Rgb888To565(r, g, b);
-    const uint16_t off_col = Rgb888To565(r / 9, g / 9, b / 9);
+    const uint16_t halo_col = Rgb888To565(r / 3, g / 3, b / 3);
+    const uint16_t off_col = Rgb888To565(r / 10, g / 10, b / 10);
     const uint16_t bg_col = Rgb888To565(1, 4, 8);
 
     std::fill(led_buf_.begin(), led_buf_.end(), bg_col);
@@ -1292,11 +1297,11 @@ void LcdDisplay::RenderLedFrame() {
     for (int row = 0; row < rows; row++) {
         float ny = ((row - rows * 0.5f) / (rows * 0.5f * blink)) - bob;
         for (int col = 0; col < cols; col++) {
-            bool is_left = (col < 14);
-            bool is_right = (col >= 16);
+            bool is_left = (col >= 1 && col <= 13);
+            bool is_right = (col >= 16 && col <= 28);
             bool on = false;
             if (is_left || is_right) {
-                float lx = is_left ? (col - 6.5f) / 6.0f : (col - 22.5f) / 6.0f;
+                float lx = is_left ? (col - 7.0f) / 6.0f : (col - 22.0f) / 6.0f;
                 if (eye_style_ == "visor") {
                     if (current_emotion_ == "sleepy") {
                         on = std::fabs(ny - 0.25f) < 0.18f && std::fabs(lx) < 0.82f;
@@ -1332,20 +1337,92 @@ void LcdDisplay::RenderLedFrame() {
                     }
                 }
             }
-            uint16_t dot_col = on ? on_col : off_col;
-            int px0 = col * 4;
-            int py0 = row * 4;
-            for (int dy = 0; dy < 3; dy++) {
+            const int px0 = col * 8;
+            const int py0 = row * 8;
+            for (int dy = 0; dy < 8; dy++) {
                 int y = py0 + dy;
-                if (y >= 80) continue;
-                for (int dx = 0; dx < 3; dx++) {
+                if (y >= 160) continue;
+                float fdy = dy - 3.5f;
+                for (int dx = 0; dx < 8; dx++) {
                     int x = px0 + dx;
-                    if (x < 120) led_buf_[y * 120 + x] = dot_col;
+                    if (x >= 240) continue;
+                    float fdx = dx - 3.5f;
+                    float d2 = fdx * fdx + fdy * fdy;
+                    if (on) {
+                        if (d2 <= 3.0f) {
+                            led_buf_[y * 240 + x] = core_col;
+                        } else if (d2 <= 7.2f) {
+                            led_buf_[y * 240 + x] = on_col;
+                        } else if (d2 <= 12.2f) {
+                            led_buf_[y * 240 + x] = halo_col;
+                        }
+                    } else if (d2 <= 4.5f) {
+                        led_buf_[y * 240 + x] = off_col;
+                    }
                 }
             }
         }
     }
     lv_obj_invalidate(led_canvas_);
+}
+
+void LcdDisplay::ShowHudSlider(const char* title, int value, uint32_t accent_hex) {
+    if (value < 0) value = 0;
+    if (value > 100) value = 100;
+    DisplayLockGuard lock(this);
+    if (hud_box_ == nullptr) {
+        lv_obj_t* top = lv_layer_top();
+        hud_box_ = lv_obj_create(top);
+        lv_obj_set_size(hud_box_, 210, 50);
+        lv_obj_align(hud_box_, LV_ALIGN_TOP_MID, 0, 10);
+        lv_obj_set_style_bg_color(hud_box_, lv_color_hex(0x061420), 0);
+        lv_obj_set_style_bg_opa(hud_box_, LV_OPA_90, 0);
+        lv_obj_set_style_radius(hud_box_, 12, 0);
+        lv_obj_set_style_border_width(hud_box_, 2, 0);
+        lv_obj_set_style_pad_all(hud_box_, 8, 0);
+        lv_obj_clear_flag(hud_box_, LV_OBJ_FLAG_SCROLLABLE);
+
+        hud_label_ = lv_label_create(hud_box_);
+        lv_obj_align(hud_label_, LV_ALIGN_TOP_LEFT, 2, 0);
+        lv_obj_set_style_text_color(hud_label_, lv_color_white(), 0);
+
+        hud_bar_ = lv_bar_create(hud_box_);
+        lv_obj_set_size(hud_bar_, 190, 10);
+        lv_obj_align(hud_bar_, LV_ALIGN_BOTTOM_MID, 0, -1);
+        lv_bar_set_range(hud_bar_, 0, 100);
+        lv_obj_set_style_bg_color(hud_bar_, lv_color_hex(0x0D2A3A), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(hud_bar_, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_radius(hud_bar_, 5, LV_PART_MAIN);
+        lv_obj_set_style_radius(hud_bar_, 5, LV_PART_INDICATOR);
+
+        esp_timer_create_args_t timer_args = {
+            .callback = [](void* arg) {
+                auto* self = static_cast<LcdDisplay*>(arg);
+                DisplayLockGuard lk(self);
+                if (self->hud_box_ != nullptr) {
+                    lv_obj_add_flag(self->hud_box_, LV_OBJ_FLAG_HIDDEN);
+                }
+            },
+            .arg = this,
+            .dispatch_method = ESP_TIMER_TASK,
+            .name = "hud_timer",
+            .skip_unhandled_events = true,
+        };
+        esp_timer_create(&timer_args, &hud_timer_);
+    }
+
+    lv_obj_set_style_border_color(hud_box_, lv_color_hex(accent_hex), 0);
+    lv_obj_set_style_bg_color(hud_bar_, lv_color_hex(accent_hex), LV_PART_INDICATOR);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%s: %d%%", title ? title : "AJUSTE", value);
+    lv_label_set_text(hud_label_, buf);
+    lv_bar_set_value(hud_bar_, value, LV_ANIM_ON);
+    lv_obj_remove_flag(hud_box_, LV_OBJ_FLAG_HIDDEN);
+
+    if (hud_timer_ != nullptr) {
+        esp_timer_stop(hud_timer_);
+        esp_timer_start_once(hud_timer_, 2200000);
+    }
 }
 
 void LcdDisplay::SetEyeStyle(const std::string& style) {

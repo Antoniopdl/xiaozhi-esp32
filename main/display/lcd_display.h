@@ -37,6 +37,10 @@ protected:
     std::string current_emotion_ = "neutral";
     uint32_t led_color_hex_ = 0x38F6FF;
     uint32_t led_tick_ = 0;
+    lv_obj_t* hud_box_ = nullptr;
+    lv_obj_t* hud_label_ = nullptr;
+    lv_obj_t* hud_bar_ = nullptr;
+    esp_timer_handle_t hud_timer_ = nullptr;
     void InitLedCanvas(lv_obj_t* parent);
     void RenderLedFrame();
     lv_obj_t* chat_message_label_ = nullptr;
@@ -59,6 +63,7 @@ public:
     virtual bool SetEmotion(const char* emotion) override;
     virtual void SetEyeStyle(const std::string& style) override;
     virtual void SetLedColor(uint32_t rgb_hex) override;
+    virtual void ShowHudSlider(const char* title, int value, uint32_t accent_hex = 0x00F0FF) override;
     virtual void SetChatMessage(const char* role, const char* content) override;
     virtual void RemoveChatMessage(const char* role, const char* content) override;
     virtual void ClearChatMessages() override;

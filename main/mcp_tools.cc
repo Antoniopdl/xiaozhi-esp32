@@ -258,8 +258,12 @@ void McpServer::AddCommonTools() {
             "`self.get_device_status` tool first and then call this tool.",
             PropertyList({Property("volume", kPropertyTypeInteger, 0, 100)}),
             [&board](const PropertyList& properties) -> ReturnValue {
+                int vol = properties["volume"].value<int>();
                 auto codec = board.GetAudioCodec();
-                codec->SetOutputVolume(properties["volume"].value<int>());
+                codec->SetOutputVolume(vol);
+                if (auto* d = board.GetDisplay()) {
+                    d->ShowHudSlider("VOLUMEN", vol, 0x00FF96);
+                }
                 return true;
             });
 
@@ -267,10 +271,13 @@ void McpServer::AddCommonTools() {
     if (backlight) {
         AddTool("self.screen.set_brightness", "Set the brightness of the screen.",
                 PropertyList({Property("brightness", kPropertyTypeInteger, 0, 100)}),
-                [backlight](const PropertyList& properties) -> ReturnValue {
+                [backlight, &board](const PropertyList& properties) -> ReturnValue {
                     uint8_t brightness =
                         static_cast<uint8_t>(properties["brightness"].value<int>());
                     backlight->SetBrightness(brightness, true);
+                    if (auto* d = board.GetDisplay()) {
+                        d->ShowHudSlider("BRILLO", brightness, 0x00F0FF);
+                    }
                     return true;
                 });
     }

@@ -56,6 +56,9 @@ public:
     virtual Theme* GetTheme() { return current_theme_; }
     virtual void SetEyeStyle(const std::string& style) { (void)style; }
     virtual void SetLedColor(uint32_t rgb_hex) { (void)rgb_hex; }
+    virtual void ShowHudSlider(const char* title, int value, uint32_t accent_hex = 0x00F0FF) {
+        (void)title; (void)value; (void)accent_hex;
+    }
     virtual void UpdateStatusBar(bool update_all = false);
     virtual void SetPowerSaveMode(bool on);
     virtual bool AddTextGlyphs(const std::vector<TextGlyph>& glyphs, uint8_t bpp) { return false; }
