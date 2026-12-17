@@ -13,6 +13,7 @@
 #include <noto_emoji.h>
 #include <src/misc/cache/lv_cache.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -324,6 +325,11 @@ MipiLcdDisplay::MipiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel
 LcdDisplay::~LcdDisplay() {
     SetPreviewImage(nullptr);
 
+    if (led_timer_ != nullptr) {
+        lv_timer_delete(led_timer_);
+        led_timer_ = nullptr;
+    }
+
     // Clean up GIF controller
     if (gif_controller_) {
         gif_controller_->Stop();
@@ -385,6 +391,20 @@ bool LcdDisplay::Lock(int timeout_ms) { return lvgl_port_lock(timeout_ms); }
 void LcdDisplay::Unlock() { lvgl_port_unlock(); }
 
 void LcdDisplay::ShowEmotion() {
+    bool use_led = (eye_style_ != "classic" && led_canvas_ != nullptr);
+    if (led_canvas_ != nullptr) {
+        if (use_led) {
+            lv_obj_remove_flag(led_canvas_, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(led_canvas_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (use_led) {
+        if (emoji_label_ != nullptr) lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+        if (emoji_image_ != nullptr) lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+        if (gif_controller_ && gif_controller_->IsPlaying()) gif_controller_->Stop();
+        return;
+    }
     // Message cleanup must restore the selected renderer, not the boot logo.
     if (emoji_label_ != nullptr) {
         if (emotion_uses_image_) {
@@ -548,6 +568,7 @@ void LcdDisplay::SetupUI() {
     lv_obj_align(emoji_image_, LV_ALIGN_TOP_MID, 0,
                  text_font->line_height + lvgl_theme->spacing(8));
     lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+    InitLedCanvas(screen);
 
     // Display AI logo while booting
     emoji_label_ = lv_label_create(screen);
@@ -946,6 +967,7 @@ void LcdDisplay::SetupUI() {
     emoji_image_ = lv_img_create(emoji_box_);
     lv_obj_center(emoji_image_);
     lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+    InitLedCanvas(emoji_box_);
 
     /* Middle layer: preview_image_ - centered display */
     preview_image_ = lv_image_create(screen);
@@ -1217,7 +1239,148 @@ void LcdDisplay::ClearChatMessages() {
 }
 #endif
 
+static inline uint16_t Rgb888To565(uint8_t r, uint8_t g, uint8_t b) {
+    return static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+void LcdDisplay::InitLedCanvas(lv_obj_t* parent) {
+    if (parent == nullptr || led_canvas_ != nullptr) return;
+    Settings settings("display", false);
+    eye_style_ = settings.GetString("eye_style", "classic");
+    led_color_hex_ = static_cast<uint32_t>(settings.GetInt("led_color", 0x38F6FF));
+
+    led_buf_.assign(120 * 80, 0x0000);
+    led_canvas_ = lv_canvas_create(parent);
+    lv_canvas_set_buffer(led_canvas_, led_buf_.data(), 120, 80, LV_COLOR_FORMAT_RGB565);
+    lv_image_set_scale(led_canvas_, 512);
+    lv_obj_center(led_canvas_);
+    lv_obj_add_flag(led_canvas_, LV_OBJ_FLAG_HIDDEN);
+
+    led_timer_ = lv_timer_create([](lv_timer_t* t) {
+        auto* self = static_cast<LcdDisplay*>(lv_timer_get_user_data(t));
+        if (self && self->eye_style_ != "classic") {
+            self->led_tick_++;
+            self->RenderLedFrame();
+        }
+    }, 85, this);
+
+    if (eye_style_ != "classic") {
+        RenderLedFrame();
+        ShowEmotion();
+    }
+}
+
+void LcdDisplay::RenderLedFrame() {
+    if (led_canvas_ == nullptr || led_buf_.empty()) return;
+    const uint8_t r = (led_color_hex_ >> 16) & 0xFF;
+    const uint8_t g = (led_color_hex_ >> 8) & 0xFF;
+    const uint8_t b = led_color_hex_ & 0xFF;
+    const uint16_t on_col = Rgb888To565(r, g, b);
+    const uint16_t off_col = Rgb888To565(r / 9, g / 9, b / 9);
+    const uint16_t bg_col = Rgb888To565(1, 4, 8);
+
+    std::fill(led_buf_.begin(), led_buf_.end(), bg_col);
+
+    const uint32_t phase = led_tick_ % 48;
+    float blink = (phase == 46 || phase == 47) ? 0.18f : 1.0f;
+    float bob = std::sin(led_tick_ * 0.25f) * 0.07f;
+
+    const int cols = 30, rows = 20;
+    for (int row = 0; row < rows; row++) {
+        float ny = ((row - rows * 0.5f) / (rows * 0.5f * blink)) - bob;
+        for (int col = 0; col < cols; col++) {
+            bool is_left = (col < 14);
+            bool is_right = (col >= 16);
+            bool on = false;
+            if (is_left || is_right) {
+                float lx = is_left ? (col - 6.5f) / 6.0f : (col - 22.5f) / 6.0f;
+                if (eye_style_ == "visor") {
+                    if (current_emotion_ == "sleepy") {
+                        on = std::fabs(ny - 0.25f) < 0.18f && std::fabs(lx) < 0.82f;
+                    } else if (current_emotion_ == "winking" && is_right) {
+                        on = std::fabs(ny - (0.2f - lx * lx * 0.45f)) < 0.22f && std::fabs(lx) < 0.85f;
+                    } else if (current_emotion_ == "happy" || current_emotion_ == "loving") {
+                        float arc = ny + 0.25f + lx * lx * 0.55f;
+                        on = arc > -0.45f && arc < 0.45f && ny < 0.45f && std::fabs(lx) < 0.9f;
+                    } else if (current_emotion_ == "surprised") {
+                        on = (lx * lx + ny * ny) < 0.82f;
+                    } else {
+                        bool top_ok = (lx * lx * 0.75f + (ny + 0.12f) * (ny + 0.12f)) < 0.95f;
+                        bool bot_ok = (lx * lx * 0.9f + (ny - 0.82f) * (ny - 0.82f)) > 0.42f;
+                        on = top_ok && bot_ok && ny < 0.62f;
+                    }
+                } else {
+                    if (current_emotion_ == "sleepy" || current_emotion_ == "relaxed") {
+                        on = std::fabs(ny - 0.15f) < 0.18f && std::fabs(lx) < 0.78f;
+                    } else if (current_emotion_ == "happy" || current_emotion_ == "loving") {
+                        float d = is_left ? (lx * 0.65f) : (-lx * 0.65f);
+                        on = std::fabs(std::fabs(ny) - (0.35f - d * 0.5f)) < 0.24f && std::fabs(lx) < 0.85f;
+                    } else if (current_emotion_ == "winking" && is_right) {
+                        on = std::fabs(ny - 0.1f) < 0.18f && std::fabs(lx) < 0.8f;
+                    } else if (current_emotion_ == "surprised") {
+                        float r2 = lx * lx + ny * ny;
+                        on = r2 < 0.72f && r2 > 0.18f;
+                    } else if (current_emotion_ == "sad") {
+                        float slope = is_left ? -0.35f : 0.35f;
+                        on = std::fabs(ny - (0.1f + slope * lx)) < 0.22f && std::fabs(lx) < 0.8f;
+                    } else {
+                        float brow = is_left ? (lx * 0.22f) : (-lx * 0.22f);
+                        on = ny > (-0.55f + brow) && ny < (0.48f - brow * 0.5f) && std::fabs(lx) < 0.82f;
+                    }
+                }
+            }
+            uint16_t dot_col = on ? on_col : off_col;
+            int px0 = col * 4;
+            int py0 = row * 4;
+            for (int dy = 0; dy < 3; dy++) {
+                int y = py0 + dy;
+                if (y >= 80) continue;
+                for (int dx = 0; dx < 3; dx++) {
+                    int x = px0 + dx;
+                    if (x < 120) led_buf_[y * 120 + x] = dot_col;
+                }
+            }
+        }
+    }
+    lv_obj_invalidate(led_canvas_);
+}
+
+void LcdDisplay::SetEyeStyle(const std::string& style) {
+    if (style != "classic" && style != "kyanite" && style != "visor") return;
+    {
+        Settings settings("display", true);
+        settings.SetString("eye_style", style);
+    }
+    DisplayLockGuard lock(this);
+    eye_style_ = style;
+    if (eye_style_ != "classic") {
+        RenderLedFrame();
+        ShowEmotion();
+    } else {
+        SetEmotion(current_emotion_.c_str());
+    }
+}
+
+void LcdDisplay::SetLedColor(uint32_t rgb_hex) {
+    {
+        Settings settings("display", true);
+        settings.SetInt("led_color", static_cast<int>(rgb_hex));
+    }
+    DisplayLockGuard lock(this);
+    led_color_hex_ = rgb_hex;
+    if (eye_style_ != "classic") {
+        RenderLedFrame();
+    }
+}
+
 bool LcdDisplay::SetEmotion(const char* emotion) {
+    current_emotion_ = emotion ? emotion : "neutral";
+    if (eye_style_ != "classic" && led_canvas_ != nullptr) {
+        DisplayLockGuard lock(this);
+        RenderLedFrame();
+        ShowEmotion();
+        return true;
+    }
     if (!setup_ui_called_) {
         ESP_LOGW(TAG, "SetEmotion('%s') called before SetupUI() - emotion will not be displayed!",
                  emotion);

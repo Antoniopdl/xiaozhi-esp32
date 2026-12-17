@@ -291,6 +291,26 @@ void McpServer::AddCommonTools() {
                     }
                     return false;
                 });
+        AddTool("self.screen.set_eye_style",
+                "Set the eye character style on screen: `classic`, `kyanite`, or `visor`.",
+                PropertyList({Property("style", kPropertyTypeString)}),
+                [display](const PropertyList& properties) -> ReturnValue {
+                    auto style = properties["style"].value<std::string>();
+                    display->SetEyeStyle(style);
+                    return true;
+                });
+        AddTool("self.screen.set_led_color",
+                "Set the LED matrix eye color using a hex string like `#38f6ff`.",
+                PropertyList({Property("color", kPropertyTypeString)}),
+                [display](const PropertyList& properties) -> ReturnValue {
+                    auto hex_str = properties["color"].value<std::string>();
+                    if (!hex_str.empty() && hex_str[0] == '#') {
+                        hex_str = hex_str.substr(1);
+                    }
+                    uint32_t rgb = static_cast<uint32_t>(std::strtoul(hex_str.c_str(), nullptr, 16));
+                    display->SetLedColor(rgb & 0xFFFFFF);
+                    return true;
+                });
     }
 
     auto camera = board.GetCamera();

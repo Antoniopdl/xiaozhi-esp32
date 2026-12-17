@@ -30,6 +30,15 @@ protected:
     std::unique_ptr<LvglGif> preview_gif_controller_ = nullptr;
     bool emotion_uses_image_ = false;
     lv_obj_t* emoji_box_ = nullptr;
+    lv_obj_t* led_canvas_ = nullptr;
+    std::vector<uint16_t> led_buf_;
+    lv_timer_t* led_timer_ = nullptr;
+    std::string eye_style_ = "classic";
+    std::string current_emotion_ = "neutral";
+    uint32_t led_color_hex_ = 0x38F6FF;
+    uint32_t led_tick_ = 0;
+    void InitLedCanvas(lv_obj_t* parent);
+    void RenderLedFrame();
     lv_obj_t* chat_message_label_ = nullptr;
     esp_timer_handle_t preview_timer_ = nullptr;
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
@@ -48,6 +57,8 @@ protected:
 public:
     ~LcdDisplay();
     virtual bool SetEmotion(const char* emotion) override;
+    virtual void SetEyeStyle(const std::string& style) override;
+    virtual void SetLedColor(uint32_t rgb_hex) override;
     virtual void SetChatMessage(const char* role, const char* content) override;
     virtual void RemoveChatMessage(const char* role, const char* content) override;
     virtual void ClearChatMessages() override;
